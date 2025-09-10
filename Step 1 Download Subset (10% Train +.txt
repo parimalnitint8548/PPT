@@ -1,0 +1,112 @@
+Step 1: Download Subset (10% Train + 10% Test
+
+!pip install datasets --quiet
+
+from datasets import load_dataset
+
+# Load 10% of train and test splits
+train_ds = load_dataset("xingjunm/WildDeepfake", split="train[:10%]", streaming=False)
+test_ds  = load_dataset("xingjunm/WildDeepfake", split="test[:10%]", streaming=False)
+
+print("Train samples:", len(train_ds))
+print("Test samples:", len(test_ds))
+print("Example keys:", train_ds[0].keys())  # should show 'image', 'label', 'video_id'
+
+
+ep 2: Preprocessing with PyTorch Transforms
+
+We’ll wrap Hugging Face dataset into a PyTorch-compatible Dataset:
+
+import torch
+from torch.utils.data import Dataset, DataLoader
+from torchvision import transforms
+
+# Define transforms
+IMG_SIZE = 300
+train_transforms = transforms.Compose([
+    transforms.Resize((IMG_SIZE, IMG_SIZE)),
+    transforms.RandomHorizontalFlip(),
+    transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2),
+    transforms.ToTensor(),
+    transforms.Normalize([0.485, 0.456, 0.406],
+                         [0.229, 0.224, 0.225])
+])
+
+test_transforms = transforms.Compose([
+    transforms.Resize((IMG_SIZE, IMG_SIZE)),
+    transforms.ToTensor(),
+    transforms.Normalize([0.485, 0.456, 0.406],
+                         [0.229, 0.224, 0.225])
+])
+
+# PyTorch Dataset wrapper
+class WildDeepfakeTorch(Dataset):
+    def __init__(self, hf_dataset, transform=None):
+        self.dataset = hf_dataset
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.dataset)
+
+    def __getitem__(self, idx):
+        sample = self.dataset[idx]
+        image = sample["image"]   # PIL Image
+        label = sample["label"]   # 0=real, 1=fake
+        if self.transform:
+            image = self.transform(image)
+        return image, label
+
+# Wrap HuggingFace datasets
+train_data = WildDeepfakeTorch(train_ds, transform=train_transforms)
+test_data  = WildDeepfakeTorch(test_ds, transform=test_transforms)
+
+# DataLoaders
+train_loader = DataLoader(train_data, batch_size=32, shuffle=True, num_workers=2)
+test_loader  = DataLoader(test_data, batch_size=32, shuffle=False, num_workers=2)
+
+print("Train batches:", len(train_loader))
+print("Test batches:", len(test_loader))
+
+
+Here’s the code (run this after you’ve set up train_ds and your transforms):
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+# Unnormalize function for visualization
+def unnormalize(img_tensor):
+    img = img_tensor.numpy().transpose((1, 2, 0))
+    mean = np.array([0.485, 0.456, 0.406])
+    std = np.array([0.229, 0.224, 0.225])
+    img = std * img + mean  # reverse normalization
+    img = np.clip(img, 0, 1)
+    return img
+
+# Show original vs augmented
+def show_original_vs_augmented(dataset, transform, n=5):
+    plt.figure(figsize=(12, 2*n))
+    for i in range(n):
+        sample = dataset[i]
+        orig = sample["image"]  # PIL image
+        label = "Fake" if sample["label"]==1 else "Real"
+
+        # Apply transform (augmented version)
+        aug = transform(orig)
+
+        # Plot Original
+        plt.subplot(n, 2, 2*i+1)
+        plt.imshow(orig)
+        plt.title(f"Original ({label})")
+        plt.axis("off")
+
+        # Plot Augmented
+        plt.subplot(n, 2, 2*i+2)
+        plt.imshow(unnormalize(aug))
+        plt.title(f"Augmented ({label})")
+        plt.axis("off")
+
+    plt.tight_layout()
+    plt.show()
+
+# Run for first 5 samples
+show_original_vs_augmented(train_ds, train_transforms, n=5)
